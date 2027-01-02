@@ -38,6 +38,18 @@
     #pageMenuItems button { width:100%; min-height:36px; border:0; border-radius:7px; padding:7px 10px; background:#465064; color:white; font-size:13px; text-align:left; }
     #pageMenuItems button.current { background:#68758d; font-weight:bold; }
     #pageMenuItems button.home-page { background:#526b59; }
+
+    #devMenu { position:relative; }
+    #devMenu > summary { list-style:none; display:flex; align-items:center; justify-content:center; min-width:40px; min-height:38px; border-radius:8px; background:#343b49; color:#fff; font-size:20px; cursor:pointer; }
+    #devMenu > summary::-webkit-details-marker { display:none; }
+    #devMenuPanel { position:absolute; right:0; top:46px; width:min(270px,calc(100vw - 24px)); padding:12px; border-radius:9px; background:#20232b; box-shadow:0 3px 14px #0009; color:#fff; display:flex; flex-direction:column; gap:9px; z-index:20; }
+    #devMenuPanel strong { font-size:13px; }
+    #devMenuPanel button { min-height:36px; border:0; border-radius:7px; padding:7px 10px; background:#465064; color:#fff; font-size:13px; text-align:left; }
+    .dev-pack-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 0; border-top:1px solid #ffffff20; font-size:13px; }
+    .dev-pack-row button { min-width:76px; text-align:center !important; }
+    .dev-pack-row button.is-on { background:#28794b !important; }
+    #devStatus { color:#c6c9d2; font-size:11px; line-height:1.35; }
+
     #saveMenu { position:relative; }
     #saveMenu > summary { list-style:none; display:flex; align-items:center; justify-content:center; min-width:40px; min-height:38px; border-radius:8px; background:#343b49; color:#fff; font-size:20px; cursor:pointer; }
     #saveMenu > summary::-webkit-details-marker { display:none; }
@@ -121,6 +133,22 @@
       </div>
     </details>
     <button id="toggleLibrary" type="button" aria-label="Masquer la bibliothèque" title="Masquer/afficher la bibliothèque">▴</button>
+
+    <details id="devMenu">
+      <summary aria-label="Outils développeur" title="Outils développeur">⚙️</summary>
+      <div id="devMenuPanel">
+        <strong>Points</strong>
+        <button type="button" id="devAddPoints">＋ 300 points</button>
+        <button type="button" id="devRemovePoints">− 300 points</button>
+        <strong>Déblocage des packs</strong>
+        <div id="devPackList">
+          <div class="dev-pack-row" data-pack="chastity"><span>Chastity Package</span><button type="button">…</button></div>
+          <div class="dev-pack-row" data-pack="anal"><span>Anal Package</span><button type="button">…</button></div>
+          <div class="dev-pack-row" data-pack="vibrator"><span>Vibrator Package</span><button type="button">…</button></div>
+        </div>
+        <small id="devStatus" role="status">État réel des packs du joueur.</small>
+      </div>
+    </details>
     <details id="saveMenu">
       <summary aria-label="Import et export de sauvegarde joueur" title="Sauvegarde joueur">💾</summary>
       <div id="saveMenuPanel">
@@ -363,6 +391,61 @@
         document.getElementById("localImageStatus").textContent = "Avance d’une action (mode expérimental).";
       } catch (e) { document.getElementById("localImageStatus").textContent = "Avance impossible : " + e.message; }
     });
+
+    // Developer controls: mutate the live Tease VM state, not the editor UI.
+    const devPackConfig = {
+      chastity: { label:"Chastity Package", field:"chastity", check:"hasChastity" },
+      anal: { label:"Anal Package", field:"anal", check:"hasAnal" },
+      vibrator: { label:"Vibrator Package", field:"vibrator", check:"hasVibrator" }
+    };
+    function getTeaseVm() {
+      const host = getEosHost();
+      if (!host || !host.virtualMachine || typeof host.virtualMachine.eval !== "function")
+        throw new Error("Machine virtuelle EOS introuvable. Charge d’abord une sauvegarde.");
+      return host.virtualMachine;
+    }
+    function readDevPack(key) {
+      const p = devPackConfig[key], vm = getTeaseVm();
+      return !!vm.eval("tease." + p.check + "()");
+    }
+    function refreshDevPacks() {
+      const status = document.getElementById("devStatus");
+      try {
+        Object.keys(devPackConfig).forEach(key => {
+          const row = document.querySelector('.dev-pack-row[data-pack="' + key + '"]');
+          const on = readDevPack(key), button = row.querySelector("button");
+          button.textContent = on ? "ON" : "OFF";
+          button.classList.toggle("is-on", on);
+          button.setAttribute("aria-label", devPackConfig[key].label + " : " + (on ? "activé" : "désactivé"));
+        });
+        status.textContent = "État lu depuis la sauvegarde active.";
+      } catch (e) { status.textContent = e.message; }
+    }
+    document.querySelectorAll(".dev-pack-row").forEach(row => {
+      row.querySelector("button").addEventListener("click", () => {
+        const key = row.dataset.pack, p = devPackConfig[key], status = document.getElementById("devStatus");
+        try {
+          const vm = getTeaseVm(), next = !readDevPack(key);
+          vm.eval("tease." + p.field + " = " + (next ? "1" : "0"));
+          const actual = readDevPack(key);
+          refreshDevPacks();
+          if (actual !== next) throw new Error("La propriété a été modifiée, mais " + p.check + "() ne confirme pas le changement.");
+          status.textContent = p.label + " : " + (actual ? "activé" : "désactivé") + " (vérifié).";
+        } catch (e) { status.textContent = "Échec " + p.label + " : " + e.message; }
+      });
+    });
+    document.getElementById("devAddPoints").addEventListener("click", () => {
+      try { getTeaseVm().eval("tease.increasePoints(300)"); document.getElementById("devStatus").textContent = "+300 points appliqués."; }
+      catch(e) { document.getElementById("devStatus").textContent = "Points : " + e.message; }
+    });
+    document.getElementById("devRemovePoints").addEventListener("click", () => {
+      try { getTeaseVm().eval("tease.decreasePoints(300)"); document.getElementById("devStatus").textContent = "−300 points appliqués."; }
+      catch(e) { document.getElementById("devStatus").textContent = "Points : " + e.message; }
+    });
+    document.getElementById("devMenu").addEventListener("toggle", function() {
+      if (this.open) { document.getElementById("pageMenu").open = false; document.getElementById("saveMenu").open = false; refreshDevPacks(); }
+    });
+
     const IMAGE_SELECTION_KEY = "eos-image-selection-queue-v1";
     let imageSelectionMode = false;
     let selectedImageLocator = null;
