@@ -1,41 +1,611 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Edging Center — New Engine</title>
-<style>
-:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#eee;background:#11131a}*{box-sizing:border-box}body{margin:0}header{padding:18px 22px;background:#1a1d27;border-bottom:1px solid #303544;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{font-size:20px;margin:0}small,.muted{color:#a7adbd}.layout{display:grid;grid-template-columns:290px minmax(0,1fr);gap:16px;padding:16px;max-width:1400px;margin:auto}.panel{background:#1a1d27;border:1px solid #303544;border-radius:12px;padding:14px}.sidebar{display:flex;flex-direction:column;gap:12px}.field{width:100%;padding:10px;border:1px solid #41485b;border-radius:8px;background:#10131b;color:#eee}button{border:0;border-radius:8px;padding:10px 14px;background:#5268d8;color:white;font-weight:650;cursor:pointer}button.secondary{background:#343b4e}button:disabled{opacity:.45;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap}.stage{min-height:72vh;display:flex;flex-direction:column;gap:12px}.visual{height:min(56vh,620px);min-height:260px;background:#0d0f15;border:1px solid #303544;border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden}.visual img{max-width:100%;max-height:100%;object-fit:contain}.placeholder{color:#8991a5;text-align:center;padding:20px}.dialogue{font-size:18px;line-height:1.55;min-height:76px;padding:12px;background:#222735;border-radius:9px}.choices{display:flex;gap:8px;flex-wrap:wrap}.choices button{background:#276b54}.status{display:flex;gap:12px;flex-wrap:wrap;color:#aeb6c8;font-size:13px}.log{max-height:170px;overflow:auto;font:12px ui-monospace,monospace;color:#aeb6c8;white-space:pre-wrap}.hidden{display:none}.pill{display:inline-block;padding:3px 8px;border-radius:99px;background:#30384c;font-size:12px}.bar{height:6px;background:#333b4e;border-radius:9px;overflow:hidden}.bar>div{height:100%;width:0;background:#7d91ff}.help{font-size:13px;line-height:1.5;color:#b8bfd0}.beat{display:flex;align-items:center;gap:8px}.beat input{width:78px}@media(max-width:850px){.layout{grid-template-columns:1fr}.stage{min-height:55vh}}
-</style></head><body>
-<header><div><h1>THE EDGING CENTER <span class="pill">prototype moteur 0.1</span></h1><small>Lecteur JSON expérimental — aucune modification du fichier source</small></div><div class="actions"><label class="pill" for="jsonFile" style="cursor:pointer">Importer JSON</label><input id="jsonFile" type="file" accept=".json,application/json" hidden><button class="secondary" id="reset">Réinitialiser</button></div></header>
-<div class="layout"><aside class="sidebar">
-<section class="panel"><b>Scénario</b><p class="help">Charge ton export Milovana, puis choisis une page à tester.</p><select id="pageSelect" class="field"><option value="">Aucun JSON chargé</option></select><div class="actions" style="margin-top:10px"><button id="startPage">Lancer la page</button><button class="secondary" id="next">Suivant</button></div><p id="fileInfo" class="muted">Aucun fichier importé.</p></section>
-<section class="panel"><b>Gestion des images</b><p class="help">Associe un fichier image local à un locator de galerie Milovana (ex. <code>gallery:UUID/12345</code>). L'association reste dans ce navigateur.</p><input id="locator" class="field" placeholder="gallery:UUID/ID"><input id="imageFile" class="field" type="file" accept="image/*" style="margin-top:8px"><button id="saveImage" style="margin-top:8px;width:100%">Associer l'image</button><div id="imageCount" class="muted" style="margin-top:8px">0 image associée</div></section>
-<section class="panel"><b>Métronome / beats</b><p class="help">Métronome de test autonome. Le moteur SimpleBeats complet sera porté après validation de ses patterns et échantillons.</p><div class="beat"><label for="bpm">BPM</label><input id="bpm" class="field" type="number" min="20" max="300" value="80"><button id="beatStart">Démarrer</button><button class="secondary" id="beatStop">Stop</button></div><div id="beatState" class="muted" style="margin-top:8px">Arrêté</div></section>
-<section class="panel"><b>État du prototype</b><div class="help">Pris en charge : <b>say</b>, <b>image</b> (si associée), <b>timer</b>, <b>choice</b>, <b>goto</b>, <b>end</b>.<br><br>À porter : scripts <code>eval</code> dépendant de l'API tease, conditions complexes, notifications, timers asynchrones et patterns SimpleBeats.</div></section>
-</aside>
-<main class="panel stage"><div class="status"><span id="pageName">Aucune page</span><span id="stepCount">Étape 0</span><span id="timerStatus"></span></div><div class="visual" id="visual"><div class="placeholder">Importe un JSON puis lance une page.<br>Les images apparaîtront ici après association des fichiers locaux.</div></div><div class="dialogue" id="dialogue">Prêt à charger un scénario.</div><div class="bar"><div id="progress"></div></div><div class="choices" id="choices"></div><div class="actions"><button id="continue">Continuer</button><button class="secondary" id="skipTimer">Passer le timer</button></div><hr style="border:0;border-top:1px solid #303544;width:100%"><div><b>Journal</b><div id="log" class="log"></div></div></main></div>
-<script>
-let data=null,currentPage='',commands=[],index=0,waiting=false,timerHandle=null,images={};let audioCtx=null,beatInterval=null,beatCount=0;
-const $=id=>document.getElementById(id);const log=s=>{$('log').textContent=(new Date().toLocaleTimeString()+' — '+s+'\n'+$('log').textContent).slice(0,6000)};
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function locatorOf(node){return node?.image?.locator||''}
-function updateImageCount(){$('imageCount').textContent=Object.keys(images).length+' image(s) associée(s)';}
-$('jsonFile').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{data=JSON.parse(await f.text());const pages=data.pages||{};$('pageSelect').innerHTML='';Object.keys(pages).forEach(n=>{const o=document.createElement('option');o.value=n;o.textContent=n;$('pageSelect').append(o)});$('fileInfo').textContent=`${f.name} · ${Object.keys(pages).length} pages · ${Object.keys(data.galleries||{}).length} galeries`;log('JSON chargé : '+f.name);$('pageSelect').value=Object.keys(pages)[0]||'';}catch(err){alert('JSON illisible : '+err.message)}});
-function render(){ $('stepCount').textContent=`Étape ${Math.min(index+1,commands.length)} / ${commands.length}`;$('pageName').textContent=currentPage||'Aucune page';$('progress').style.width=(commands.length?index/commands.length*100:0)+'%'; }
-function startPage(name){if(!data||!data.pages?.[name])return;clearTimeout(timerHandle);waiting=false;currentPage=name;commands=structuredClone(data.pages[name]);index=0;$('choices').innerHTML='';$('dialogue').textContent='Page lancée.';$('visual').innerHTML='<div class="placeholder">En attente de la première image…</div>';log('Lancement page '+name);render();runNext();}
-function runNext(){if(waiting)return;$('choices').innerHTML='';while(index<commands.length){const node=commands[index++];render();const key=Object.keys(node)[0],v=node[key]||{};
- if(key==='say'){$('dialogue').innerHTML=v.label||'';return;}
- if(key==='image'){const loc=v.locator||'';const src=images[loc];$('visual').innerHTML=src?`<img alt="Image du scénario" src="${src}">`:`<div class="placeholder">Image non associée<br><small>${esc(loc)}</small></div>`;if(!src)log('Image locale manquante : '+loc);continue;}
- if(key==='timer'){const sec=parseFloat(String(v.duration||'0').replace(/[^0-9.]/g,''))||0;waiting=true;$('timerStatus').textContent=`Timer : ${sec}s`;$('continue').disabled=true;$('skipTimer').disabled=false;let left=sec;const start=Date.now();const tick=()=>{left=Math.max(0,sec-(Date.now()-start)/1000);$('timerStatus').textContent=`Timer : ${left.toFixed(1)}s`;if(left<=0){waiting=false;$('continue').disabled=false;$('skipTimer').disabled=true;$('timerStatus').textContent='';log('Timer terminé');runNext()}else timerHandle=setTimeout(tick,100)};tick();return;}
- if(key==='choice'){const opts=v.options||[];opts.forEach(opt=>{const b=document.createElement('button');b.textContent=opt.label||'Choix';b.style.background=opt.color||'';b.onclick=()=>{ $('choices').innerHTML='';commands.splice(index,0,...(opt.commands||[]));log('Choix : '+opt.label);runNext();};$('choices').append(b)});return;}
- if(key==='goto'){const target=v.target;if(data.pages?.[target]){startPage(target);return;}log('Cible goto absente : '+target);continue;}
- if(key==='end'){ $('dialogue').textContent='Fin du scénario.';return;}
- if(key==='if'){log('Condition non exécutée dans le prototype : '+(v.condition||''));continue;}
- if(key==='eval'){log('Script eval ignoré (API Milovana non portée).');continue;}
- if(key==='noop'||key==='notification.create'||key==='notification.remove'){log('Commande '+key+' ignorée pour le moment.');continue;}
- log('Commande non prise en charge : '+key);
- }
- $('dialogue').textContent='Fin de la page.';$('timerStatus').textContent='';$('continue').disabled=true;render();}
-$('startPage').onclick=()=>startPage($('pageSelect').value);$('next').onclick=()=>{if(data){const names=Object.keys(data.pages);let i=names.indexOf(currentPage);startPage(names[(i+1)%names.length]);}};$('continue').onclick=()=>{if(waiting)return;runNext()};$('skipTimer').onclick=()=>{if(timerHandle)clearTimeout(timerHandle);waiting=false;$('continue').disabled=false;$('skipTimer').disabled=true;$('timerStatus').textContent='Timer passé';runNext()};$('reset').onclick=()=>{clearTimeout(timerHandle);stopBeats();data=null;currentPage='';commands=[];index=0;$('pageSelect').innerHTML='<option>Aucun JSON chargé</option>';$('fileInfo').textContent='Aucun fichier importé.';$('dialogue').textContent='Prêt à charger un scénario.';$('visual').innerHTML='<div class="placeholder">Importe un JSON puis lance une page.</div>';$('log').textContent='';render()};
-$('saveImage').onclick=()=>{const loc=$('locator').value.trim(),f=$('imageFile').files[0];if(!loc||!f){alert('Indique le locator et sélectionne une image.');return}const r=new FileReader();r.onload=()=>{images[loc]=r.result;localStorage.setItem('tec-images',JSON.stringify(images));updateImageCount();log('Image associée : '+loc);};r.readAsDataURL(f)};
-try{images=JSON.parse(localStorage.getItem('tec-images')||'{}')}catch{}updateImageCount();
-function stopBeats(){if(beatInterval)clearInterval(beatInterval);beatInterval=null;$('beatState').textContent='Arrêté';}
-$('beatStart').onclick=async()=>{stopBeats();const bpm=Math.max(20,Math.min(300,Number($('bpm').value)||80));audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();await audioCtx.resume();const interval=60000/bpm;const pulse=()=>{const now=audioCtx.currentTime;const osc=audioCtx.createOscillator(),gain=audioCtx.createGain();osc.frequency.value=beatCount%4===0?1100:760;gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.12,now+.004);gain.gain.exponentialRampToValueAtTime(.0001,now+.055);osc.connect(gain);gain.connect(audioCtx.destination);osc.start(now);osc.stop(now+.06);beatCount++;$('beatState').textContent=`Lecture · ${bpm} BPM · battement ${beatCount}`};pulse();beatInterval=setInterval(pulse,interval);};$('beatStop').onclick=stopBeats;
-</script></body></html>
+<html>
+<head>
+  <meta name="viewport" content="user-scalable=0, initial-scale=1, minimum-scale=1, width=device-width, height=device-height">
+  <meta name="theme-color" content="#000000">
+  <title>Tease Player</title>
+  <link rel="stylesheet" type="text/css" href="./style/eos.load.css?">
+  <script type="text/javascript" src="./script/jquery.min.js?v=2"></script>
+  <script type="text/javascript" src="./script/eos.local-images.js?v=8"></script>
+  <script type="text/javascript" src="./script/eos.outer.js?v=17"></script>
+  <style>
+    #localLibrary { position:relative; z-index:3; padding:10px; background:#20232b; color:#fff; font:14px sans-serif; }
+    #localLibrary summary { cursor:pointer; font-weight:bold; padding:8px; }
+    #localLibrary input, #localLibrary button { margin:6px 0; max-width:100%; }
+    #localLibrary small { color:#c6c9d2; display:block; }
+    #localImageList { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:10px; margin:12px 0; }
+    .local-image-card { display:flex; gap:10px; align-items:center; padding:9px; background:#303541; border-radius:8px; min-width:0; }
+    .local-image-card img { width:68px; height:82px; object-fit:cover; border-radius:5px; background:#17191e; }
+    .local-image-card .meta { min-width:0; flex:1; }
+    .local-image-card .locator { display:block; overflow-wrap:anywhere; font-size:11px; color:#c6c9d2; margin:4px 0; }
+    .local-image-card .filename { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+    .local-image-card button { margin:3px 4px 0 0; font-size:12px; }
+    #localLibrary { padding:7px 10px; }
+    #localLibrary > summary { padding:5px 4px; }
+    #savedImagesPanel { position:relative; z-index:3; padding:7px 10px; background:#20232b; color:#fff; font:14px sans-serif; }
+    #savedImagesPanel > summary { cursor:pointer; font-weight:bold; padding:5px 4px; }
+    #localLibrary > small { margin:3px 0 6px; }
+    #localLibrary button { margin:4px 4px 4px 0; }
+    #teaseNavigation { position:relative; z-index:4; display:flex; justify-content:center; align-items:center; gap:8px; padding:6px 9px; background:#171a20; }
+    #teaseNavigation button { min-width:42px; min-height:38px; border:0; border-radius:8px; background:#343b49; color:#fff; font-size:18px; cursor:pointer; touch-action:manipulation; }
+    #teaseNavigation #toggleLibrary { min-width:40px; font-size:16px; margin-left:8px; }
+    #pageMenu { position:relative; }
+    #pageMenu > summary { list-style:none; display:flex; align-items:center; justify-content:center; min-width:40px; min-height:38px; border-radius:8px; background:#343b49; color:#fff; font-size:20px; cursor:pointer; }
+    #pageMenu > summary::-webkit-details-marker { display:none; }
+    #pageMenuPanel { position:absolute; right:0; top:46px; width:min(260px, calc(100vw - 24px)); max-height:60vh; overflow-y:auto; padding:10px; border-radius:9px; background:#20232b; box-shadow:0 3px 14px #0009; color:#fff; display:flex; flex-direction:column; gap:7px; }
+    #pageMenuPanel strong { font-size:13px; padding:3px 2px 6px; }
+    #pageMenuItems { display:flex; flex-direction:column; gap:5px; }
+    #pageMenuItems button { width:100%; min-height:36px; border:0; border-radius:7px; padding:7px 10px; background:#465064; color:white; font-size:13px; text-align:left; }
+    #pageMenuItems button.current { background:#68758d; font-weight:bold; }
+    #pageMenuItems button.home-page { background:#526b59; }
+    #saveMenu { position:relative; }
+    #saveMenu > summary { list-style:none; display:flex; align-items:center; justify-content:center; min-width:40px; min-height:38px; border-radius:8px; background:#343b49; color:#fff; font-size:20px; cursor:pointer; }
+    #saveMenu > summary::-webkit-details-marker { display:none; }
+    #saveMenuPanel { position:absolute; right:0; top:46px; bottom:auto; width:210px; padding:10px; border-radius:9px; background:#20232b; box-shadow:0 3px 14px #0009; display:flex; flex-direction:column; gap:7px; }
+    #saveMenuPanel button { min-height:36px; border:0; border-radius:7px; padding:7px; background:#465064; color:white; font-size:13px; }
+    #saveStatus { color:#d5d9e2; font-size:11px; line-height:1.3; }
+    #teaseNavigation button:disabled { opacity:.35; cursor:default; }
+    #savedImagesPanel > summary { padding:5px 2px; }
+    #localImageStatus { margin-top:5px; }
+    #selectionStatus { display:block; margin:4px 0 7px; color:#d5d9e2; }
+    #toggleImageSelection.active { background:#526b59; }
+    #selectionQueuePanel { position:relative; z-index:3; padding:7px 10px; background:#20232b; color:#fff; font:14px sans-serif; }
+    #selectionQueuePanel > summary { cursor:pointer; font-weight:bold; padding:5px 2px; }
+    #selectionQueue { display:flex; flex-direction:column; gap:7px; margin-top:8px; }
+    .selection-item { display:flex; align-items:center; gap:8px; padding:8px; background:#303541; border-radius:7px; font-size:12px; }
+    .selection-item span { flex:1; overflow-wrap:anywhere; }
+    .selection-item button { border:0; border-radius:6px; padding:6px 8px; background:#465064; color:#fff; }
+    .selection-item.done { opacity:.65; }
+    .selection-item .status-dot { flex:0 0 10px; width:10px; height:10px; border-radius:50%; overflow:hidden; }
+    .selection-item .selection-thumb { flex:0 0 54px; width:54px; height:64px; object-fit:cover; border-radius:5px; background:#17191e; cursor:zoom-in; }
+    #queueProgress { height:7px; background:#3a404d; border-radius:8px; overflow:hidden; margin:9px 0 4px; }
+    #queueProgressBar { height:100%; width:0; background:#45bd72; transition:width .2s; }
+    #queueProgressText { display:block; color:#c6c9d2; margin-bottom:7px; }
+    #clearCompletedImages, #replaceNextImage { border:0; border-radius:7px; padding:8px 11px; margin:3px 5px 7px 0; background:#465064; color:#fff; }
+    #imagePreviewModal { position:fixed; inset:0; z-index:9999; background:#000e; display:none; align-items:center; justify-content:center; padding:20px; }
+    #imagePreviewModal.open { display:flex; }
+    #imagePreviewModal img { max-width:100%; max-height:85vh; object-fit:contain; border-radius:8px; }
+    #imagePreviewModal button { position:absolute; top:14px; right:14px; border:0; border-radius:8px; padding:9px 13px; background:#343b49; color:white; font-size:20px; }
+    .selection-item .selection-info { flex:1; min-width:0; overflow-wrap:anywhere; font-size:12px; }
+    .selection-item .selection-info strong { display:block; margin-bottom:3px; font-size:13px; }
+    .selection-item.pending .status-dot { background:#f0a12b; box-shadow:0 0 5px #f0a12b88; }
+    .selection-item.done .status-dot { background:#45bd72; box-shadow:0 0 5px #45bd7288; }
+
+  </style>
+</head>
+<body class="eosTopBody" data-tease-id="0" data-title="TEASE_TITLE" data-author-id="0" data-author="TEASE_AUTHOR" data-key="" data-preview="false" data-is-logged-in="false">
+  <div id="eosRatingDialog" class="eosRatingDialog">
+    <div><div class="close">&times;</div><p class="message">Choose your rating</p><div class="stars"></div></div>
+  </div>
+  <details id="localLibrary">
+    <summary>Bibliothèque d'images locales</summary>
+    <small>Appuie sur le bouton, puis touche une fois l’image dans le scénario pour la sélectionner sans faire avancer le tease.</small>
+    <button id="replaceCurrentImage" type="button">Remplacer l’image affichée</button>
+    <button id="toggleImageSelection" type="button">＋ Mode sélection multiple</button>
+    <small id="selectionStatus">Aucune image sélectionnée.</small>
+    <input id="currentImageFile" type="file" accept="image/*" style="display:none">
+    <button id="chooseReplacementImage" type="button" style="display:none">Choisir la nouvelle photo</button>
+    <button id="exportLocalImages" type="button">Exporter la bibliothèque (.zip)</button><br>
+    <label>Restaurer une sauvegarde ZIP<br><input id="importLocalImages" type="file" accept=".zip,application/zip"></label>
+    <small id="localImageStatus">Bibliothèque locale : chargement…</small>
+  </details>
+  <details id="savedImagesPanel">
+    <summary id="savedImagesSummary">Images enregistrées</summary>
+    <label for="savedImageSelect">Choisir une image enregistrée</label><br>
+    <select id="savedImageSelect" style="width:100%;max-width:100%;margin:8px 0">
+      <option>Chargement…</option>
+    </select>
+    <div id="localImageList"><small>Chargement de la galerie…</small></div>
+  </details>
+  <details id="selectionQueuePanel">
+    <summary id="selectionQueueSummary">Images à remplacer (0)</summary>
+    <div id="queueProgress"><div id="queueProgressBar"></div></div>
+    <small id="queueProgressText">0 / 0 remplacée(s)</small>
+    <button id="clearCompletedImages" type="button" style="display:none">Nettoyer les images remplacées</button>
+    <button id="replaceNextImage" type="button" style="display:none">Remplacer la suivante</button>
+    <div id="selectionQueue"><small>Aucune image dans la liste.</small></div>
+  </details>
+  <div id="imagePreviewModal" role="dialog" aria-modal="true" aria-label="Aperçu de l’image">
+    <button id="closeImagePreview" type="button" aria-label="Fermer">×</button>
+    <img id="imagePreviewLarge" alt="Aperçu de l’image">
+  </div>
+  <nav id="teaseNavigation" aria-label="Navigation du tease">
+    <button id="navBack" type="button" aria-label="Action précédente" title="Action précédente">◀</button>
+    <button id="navPause" type="button" aria-label="Mettre en pause" title="Mettre en pause">Ⅱ</button>
+    <button id="navForward" type="button" aria-label="Action suivante" title="Action suivante">▶</button>
+    <details id="pageMenu">
+      <summary aria-label="Aller à une page" title="Aller à une page">🎯</summary>
+      <div id="pageMenuPanel">
+        <strong>Aller à une page</strong>
+        <div id="pageMenuItems"><small>Chargement des pages…</small></div>
+      </div>
+    </details>
+    <button id="toggleLibrary" type="button" aria-label="Masquer la bibliothèque" title="Masquer/afficher la bibliothèque">▴</button>
+    <details id="saveMenu">
+      <summary aria-label="Import et export de sauvegarde joueur" title="Sauvegarde joueur">💾</summary>
+      <div id="saveMenuPanel">
+        <button type="button" id="exportSaveButton">Exporter ma sauvegarde</button>
+        <button type="button" id="importSaveButton">Importer une sauvegarde</button>
+        <input id="saveImportInput" type="file" accept=".json,application/json" hidden>
+        <small id="saveStatus" role="status" aria-live="polite">Sauvegarde du joueur</small>
+      </div>
+    </details>
+  </nav>
+  <iframe class="eosIframe" src="./eos.html" allowfullscreen></iframe>
+  <div id="overlay" style="position:fixed;display:flex;align-items:center;width:100%;height:100%;inset:0;background:rgba(0,0,0,.7);z-index:2;color:white;font-size:20px">
+    <div style="margin:auto;padding:20px"><h2>Milovana is back!</h2>Please choose a .json-file of a milovana Tease<br><br><input id="fileInput" type="file" accept=".json"></div>
+  </div>
+  <script>
+    const iframe = document.querySelector("iframe.eosIframe");
+    async function refreshLocalImageList() {
+      const list = document.getElementById("localImageList");
+      const select = document.getElementById("savedImageSelect");
+      try {
+        const items = await window.EOSLocalImages.all();
+        document.getElementById("localImageStatus").textContent = "Bibliothèque locale : " + items.length + " image(s)";
+        document.getElementById("savedImagesSummary").textContent = "Images enregistrées (" + items.length + ")";
+        items.sort((a,b) => (a.locator || "").localeCompare(b.locator || ""));
+        const previous = select.value;
+        select.replaceChildren();
+        if (!items.length) {
+          const option = document.createElement("option");
+          option.textContent = "Aucune image enregistrée";
+          option.value = "";
+          select.appendChild(option);
+          select.disabled = true;
+          list.replaceChildren();
+          const empty = document.createElement("small");
+          empty.textContent = "Aucun remplacement enregistré pour le moment.";
+          list.appendChild(empty);
+          return;
+        }
+        select.disabled = false;
+        items.forEach((item, index) => {
+          const option = document.createElement("option");
+          option.value = item.locator;
+          option.textContent = (index + 1) + ". " + (item.name || "Image sans nom");
+          select.appendChild(option);
+        });
+        select.value = items.some(item => item.locator === previous) ? previous : items[0].locator;
+        renderSelectedLocalImage(items);
+      } catch (e) { list.textContent = "Impossible de lire la bibliothèque : " + e.message; }
+    }
+    async function renderSelectedLocalImage(items) {
+      const list = document.getElementById("localImageList");
+      const select = document.getElementById("savedImageSelect");
+      const allItems = items || await window.EOSLocalImages.all();
+      const item = allItems.find(entry => entry.locator === select.value);
+      list.replaceChildren();
+      if (!item) return;
+      const card = document.createElement("div"); card.className = "local-image-card";
+      const preview = document.createElement("img");
+      const bytes = item.bytes ? new Uint8Array(item.bytes) : null;
+      if (bytes) preview.src = URL.createObjectURL(new Blob([bytes], {type:item.type || "image/jpeg"}));
+      const meta = document.createElement("div"); meta.className = "meta";
+      const filename = document.createElement("span"); filename.className = "filename"; filename.textContent = item.name || "Image sans nom";
+      const locator = document.createElement("span"); locator.className = "locator"; locator.textContent = item.locator;
+      const replace = document.createElement("button"); replace.type = "button"; replace.textContent = "Remplacer";
+      const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Supprimer";
+      const picker = document.createElement("input"); picker.type = "file"; picker.accept = "image/*"; picker.hidden = true;
+      replace.addEventListener("click", () => picker.click());
+      picker.addEventListener("change", async () => {
+        const file = picker.files && picker.files[0]; if (!file) return;
+        try { await window.EOSLocalImages.save(item.locator, file); await refreshLocalImageList(); }
+        catch (e) { document.getElementById("localImageStatus").textContent = "Erreur : " + e.message; }
+      });
+      remove.addEventListener("click", async () => {
+        if (!confirm("Supprimer le remplacement de cette image ? Le Player utilisera à nouveau l’image Milovana originale.")) return;
+        try {
+          await window.EOSLocalImages.remove(item.locator);
+          if (preview.src.startsWith("blob:")) URL.revokeObjectURL(preview.src);
+          await refreshLocalImageList();
+        } catch (e) { document.getElementById("localImageStatus").textContent = "Erreur : " + e.message; }
+      });
+      meta.append(filename, locator, replace, remove, picker);
+      card.append(preview, meta);
+      list.appendChild(card);
+    }
+    document.getElementById("savedImageSelect").addEventListener("change", () => renderSelectedLocalImage());
+    let imagePanelsHidden = false;
+    function updateLibraryToggle() {
+      const button = document.getElementById("toggleLibrary");
+      button.textContent = imagePanelsHidden ? "▾" : "▴";
+      button.setAttribute("aria-label", imagePanelsHidden ? "Afficher les panneaux d’images" : "Masquer les panneaux d’images");
+      button.title = imagePanelsHidden ? "Afficher les panneaux d’images" : "Masquer les panneaux d’images";
+    }
+    function setImagePanelsHidden(hidden) {
+      imagePanelsHidden = hidden;
+      ["localLibrary", "savedImagesPanel", "selectionQueuePanel"].forEach(id => {
+        document.getElementById(id).style.display = hidden ? "none" : "";
+      });
+      updateLibraryToggle();
+    }
+    document.getElementById("toggleLibrary").addEventListener("click", function () {
+      setImagePanelsHidden(!imagePanelsHidden);
+    });
+    document.getElementById("saveMenu").addEventListener("toggle", function () {
+      if (this.open) document.getElementById("savedImagesPanel").open = false;
+    });
+    function getEosHost() {
+      try { return iframe.contentWindow.__eosHost || window.__eosHost || null; }
+      catch (e) { return null; }
+    }
+    function getEosQueue() { const host = getEosHost(); return host && host.actionQueue; }
+    function navigationDiagnostic() {
+      const host = getEosHost(), queue = host && host.actionQueue;
+      return [
+        "Diagnostic navigation EOS",
+        "iframe accessible : " + !!iframe.contentWindow,
+        "host détecté : " + !!host,
+        "queue détectée : " + !!queue,
+        "pauseQueue : " + !!(queue && typeof queue.pauseQueue === "function"),
+        "resumeQueue : " + !!(queue && typeof queue.resumeQueue === "function"),
+        "stepBack : " + !!(queue && typeof queue.stepBack === "function"),
+        "stepForward : " + !!(queue && typeof queue.stepForward === "function"),
+        "actions en attente : " + (queue && Array.isArray(queue.actionQueue) ? queue.actionQueue.length : "inconnues"),
+        "historique : " + (queue && Array.isArray(queue.actionHistory) ? queue.actionHistory.length : "indisponible"),
+        "script chargé : " + (iframe.contentDocument ? Array.from(iframe.contentDocument.scripts).map(s => s.src).filter(Boolean).join(" | ") : "inaccessible")
+      ].join("\\n");
+    }
+    function showNavigationDiagnostic() {
+      const status = document.getElementById("localImageStatus");
+      status.textContent = navigationDiagnostic();
+    }
+    let teasePaused = false;
+    function setNavigationPaused(paused) {
+      const host = getEosHost(), queue = host && host.actionQueue;
+      if (!queue) throw new Error("Moteur EOS introuvable");
+      if (typeof queue.pauseQueue !== "function") queue.pauseQueue = function () { this.paused = true; if (typeof this.stopQueue === "function") this.stopQueue(); };
+      if (typeof queue.resumeQueue !== "function") queue.resumeQueue = function () { this.paused = false; if (typeof this.startQueue === "function") this.startQueue(); };
+      if (paused) {
+        queue.pauseQueue();
+        if (host.animator && typeof host.animator.pause === "function") host.animator.pause();
+      } else {
+        if (host.animator && typeof host.animator.resume === "function") host.animator.resume();
+        queue.resumeQueue();
+      }
+      teasePaused = paused;
+      const button = document.getElementById("navPause");
+      button.textContent = paused ? "▶" : "Ⅱ";
+      button.title = paused ? "Reprendre" : "Mettre en pause";
+      button.setAttribute("aria-label", button.title);
+      return queue;
+    }
+    async function jumpToPage(targetName) {
+      const host = getEosHost();
+      if (!host || typeof host.getPage !== "function") {
+        document.getElementById("localImageStatus").textContent = "Navigation de page indisponible : moteur EOS introuvable.";
+        return;
+      }
+      const targetPage = host.getPage(targetName);
+      if (!targetPage || typeof targetPage.show !== "function") {
+        document.getElementById("localImageStatus").textContent = "Page introuvable : " + targetName;
+        return;
+      }
+      try {
+        const queue = host.actionQueue;
+        if (!queue) throw new Error("File d’actions EOS introuvable");
+        queue.paused = true;
+        await targetPage.show();
+        queue.paused = true;
+        if (host.animator && typeof host.animator.pause === "function") host.animator.pause();
+        teasePaused = true;
+        const pauseButton = document.getElementById("navPause");
+        pauseButton.textContent = "▶";
+        pauseButton.title = "Reprendre";
+        pauseButton.setAttribute("aria-label", "Reprendre");
+        document.getElementById("localImageStatus").textContent = "Page « " + targetName + " » ouverte au début. Appuie sur ▶ pour reprendre.";
+        document.getElementById("pageMenu").open = false;
+        refreshPageMenu();
+      } catch (e) {
+        document.getElementById("localImageStatus").textContent = "Changement de page impossible : " + e.message;
+      }
+    }
+    function refreshPageMenu() {
+      const host = getEosHost();
+      const container = document.getElementById("pageMenuItems");
+      if (!host || typeof host.getPageNames !== "function") {
+        container.textContent = "Les pages seront disponibles après le chargement du scénario.";
+        return;
+      }
+      const names = host.getPageNames().slice();
+      const currentId = host.currentPage && host.currentPage.id;
+      const homeName = names.find(name => String(name).toLowerCase() === "homepage") ||
+        names.find(name => String(name).toLowerCase() === "home");
+      const orderedNames = homeName ? [homeName].concat(names.filter(name => name !== homeName)) : names;
+      container.replaceChildren();
+      orderedNames.forEach(name => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = (name === homeName ? "⌂  " : "") + name;
+        if (name === homeName) button.classList.add("home-page");
+        if (name === currentId) {
+          button.classList.add("current");
+          button.textContent += "  ✓";
+        }
+        button.addEventListener("click", () => jumpToPage(name));
+        container.appendChild(button);
+      });
+      if (!orderedNames.length) container.textContent = "Aucune page disponible.";
+    }
+    document.getElementById("pageMenu").addEventListener("toggle", function () {
+      if (this.open) {
+        document.getElementById("saveMenu").open = false;
+        refreshPageMenu();
+      }
+    });
+
+    document.getElementById("navPause").addEventListener("click", function () {
+      try { setNavigationPaused(!teasePaused); }
+      catch (e) { document.getElementById("localImageStatus").textContent = e.message; }
+    });
+    document.getElementById("navBack").addEventListener("click", function () {
+      try {
+        const queue = getEosQueue();
+        if (!queue || typeof queue.stepBack !== "function") { showNavigationDiagnostic(); return; }
+        if (teasePaused) { queue.stepBack(); } else { setNavigationPaused(true); queue.stepBack(); }
+        teasePaused = true;
+        const button = document.getElementById("navPause");
+        button.textContent = "▶"; button.title = "Reprendre"; button.setAttribute("aria-label", "Reprendre");
+        document.getElementById("localImageStatus").textContent = "Retour d’une action (mode expérimental).";
+      } catch (e) { document.getElementById("localImageStatus").textContent = "Retour impossible : " + e.message; }
+    });
+    document.getElementById("navForward").addEventListener("click", function () {
+      try {
+        const queue = getEosQueue();
+        if (!queue || typeof queue.stepForward !== "function") { showNavigationDiagnostic(); return; }
+        if (queue.currentActionPromise) queue.stopQueue();
+        queue.stepForward();
+        teasePaused = false;
+        document.getElementById("navPause").textContent = "Ⅱ";
+        document.getElementById("navPause").title = "Mettre en pause";
+        document.getElementById("navPause").setAttribute("aria-label", "Mettre en pause");
+        document.getElementById("localImageStatus").textContent = "Avance d’une action (mode expérimental).";
+      } catch (e) { document.getElementById("localImageStatus").textContent = "Avance impossible : " + e.message; }
+    });
+    const IMAGE_SELECTION_KEY = "eos-image-selection-queue-v1";
+    let imageSelectionMode = false;
+    let selectedImageLocator = null;
+    function loadSelectionQueue() {
+      try { return JSON.parse(localStorage.getItem(IMAGE_SELECTION_KEY) || "[]"); }
+      catch (e) { return []; }
+    }
+    function saveSelectionQueue(items) {
+      localStorage.setItem(IMAGE_SELECTION_KEY, JSON.stringify(items));
+      renderSelectionQueue();
+    }
+    const selectionPreviewUrls = [];
+    async function renderSelectionQueue() {
+      selectionPreviewUrls.forEach(url => URL.revokeObjectURL(url));
+      selectionPreviewUrls.length = 0;
+      const items = loadSelectionQueue();
+      const status = document.getElementById("selectionStatus");
+      const button = document.getElementById("toggleImageSelection");
+      status.textContent = items.length + " image(s) dans la liste" + (imageSelectionMode ? " — touche les images à ajouter." : ".");
+      button.classList.toggle("active", imageSelectionMode);
+      button.textContent = imageSelectionMode ? "✓ Terminer la sélection" : "＋ Mode sélection multiple";
+      const pendingCount = items.filter(item => !item.done).length;
+      const doneCount = items.length - pendingCount;
+      document.getElementById("selectionQueueSummary").textContent = "Images à remplacer (" + pendingCount + ") · 🟢 Remplacées (" + doneCount + ")";
+      const progress = items.length ? Math.round(doneCount / items.length * 100) : 0;
+      document.getElementById("queueProgressBar").style.width = progress + "%";
+      document.getElementById("queueProgressText").textContent = doneCount + " / " + items.length + " remplacée(s) — " + progress + "%";
+      document.getElementById("clearCompletedImages").style.display = doneCount ? "inline-block" : "none";
+      document.getElementById("replaceNextImage").style.display = pendingCount ? "inline-block" : "none";
+      const container = document.getElementById("selectionQueue");
+      container.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement("small");
+        empty.textContent = "Aucune image dans la liste.";
+        container.appendChild(empty);
+        return;
+      }
+      let storedImages = [];
+      try { storedImages = await window.EOSLocalImages.all(); } catch (e) {}
+      items.forEach(item => {
+        const row = document.createElement("div");
+        row.className = "selection-item " + (item.done ? "done" : "pending");
+        const dot = document.createElement("span");
+        dot.className = "status-dot";
+        dot.setAttribute("aria-label", item.done ? "Remplacée" : "En attente");
+        const thumb = document.createElement("img");
+        thumb.className = "selection-thumb";
+        thumb.alt = item.done ? "Image remplacée" : "Image originale";
+        const saved = storedImages.find(entry => entry.locator === item.locator);
+        if (saved && saved.bytes) {
+          const url = URL.createObjectURL(new Blob([new Uint8Array(saved.bytes)], {type:saved.type || "image/jpeg"}));
+          selectionPreviewUrls.push(url);
+          thumb.src = url;
+        } else if (item.previewUrl) {
+          thumb.src = item.previewUrl;
+        }
+        thumb.addEventListener("click", () => {
+          if (!thumb.src) return;
+          document.getElementById("imagePreviewLarge").src = thumb.src;
+          document.getElementById("imagePreviewModal").classList.add("open");
+        });
+        const info = document.createElement("span");
+        info.className = "selection-info";
+        const title = document.createElement("strong");
+        title.textContent = item.done ? "Remplacée" : "À remplacer";
+        const locator = document.createElement("span");
+        locator.textContent = item.locator;
+        info.append(title, locator);
+        const replace = document.createElement("button");
+        replace.type = "button";
+        replace.textContent = item.done ? "Modifier" : "Remplacer";
+        replace.addEventListener("click", () => {
+          selectedImageLocator = item.locator;
+          document.getElementById("currentImageFile").click();
+        });
+        let undo = null;
+        if (item.done) {
+          undo = document.createElement("button");
+          undo.type = "button";
+          undo.textContent = "Annuler";
+          undo.addEventListener("click", async () => {
+            try {
+              await window.EOSLocalImages.undo(item.locator);
+              const queue = loadSelectionQueue();
+              const entry = queue.find(value => value.locator === item.locator);
+              if (entry) entry.done = false;
+              saveSelectionQueue(queue);
+              await refreshLocalImageList();
+              document.getElementById("localImageStatus").textContent = "Dernier remplacement annulé.";
+            } catch (e) { document.getElementById("localImageStatus").textContent = e.message; }
+          });
+        }
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "×";
+        remove.title = "Retirer de la liste";
+        remove.addEventListener("click", () => saveSelectionQueue(loadSelectionQueue().filter(entry => entry.locator !== item.locator)));
+        row.append(dot, thumb, info, replace);
+        if (item.done) row.appendChild(undo);
+        row.appendChild(remove);
+        container.appendChild(row);
+      });
+    }
+    document.getElementById("clearCompletedImages").addEventListener("click", function () {
+      const remaining = loadSelectionQueue().filter(item => !item.done);
+      saveSelectionQueue(remaining);
+      document.getElementById("localImageStatus").textContent = "Images remplacées retirées de la liste. Les fichiers restent dans la bibliothèque.";
+    });
+    document.getElementById("replaceNextImage").addEventListener("click", function () {
+      const next = loadSelectionQueue().find(item => !item.done);
+      if (!next) return;
+      selectedImageLocator = next.locator;
+      document.getElementById("currentImageFile").click();
+    });
+    function closeImagePreview() {
+      document.getElementById("imagePreviewModal").classList.remove("open");
+      document.getElementById("imagePreviewLarge").removeAttribute("src");
+    }
+    document.getElementById("closeImagePreview").addEventListener("click", closeImagePreview);
+    document.getElementById("imagePreviewModal").addEventListener("click", event => {
+      if (event.target.id === "imagePreviewModal") closeImagePreview();
+    });
+
+    document.getElementById("toggleImageSelection").addEventListener("click", function () {
+      imageSelectionMode = !imageSelectionMode;
+      if (imageSelectionMode) {
+        try { setNavigationPaused(true); }
+        catch (e) { imageSelectionMode = false; document.getElementById("localImageStatus").textContent = e.message; return; }
+        window.EOSLocalImageCapture.arm();
+        document.getElementById("localImageStatus").textContent = "Mode sélection activé : touche les images à ajouter à la liste.";
+      } else {
+        document.getElementById("localImageStatus").textContent = "Mode sélection terminé. Tu peux remplacer les images depuis la liste.";
+      }
+      renderSelectionQueue();
+    });
+    window.addEventListener("eos-local-image-selected", function (event) {
+      if (!imageSelectionMode) return;
+      const locator = event.detail.locator;
+      const items = loadSelectionQueue();
+      if (!items.some(item => item.locator === locator)) {
+        items.push({ locator: locator, done: false, previewUrl: event.detail.previewUrl || "", addedAt: Date.now() });
+        saveSelectionQueue(items);
+        document.getElementById("localImageStatus").textContent = "Image ajoutée à la sélection (" + items.length + "). Touche une autre image.";
+      } else {
+        document.getElementById("localImageStatus").textContent = "Cette image est déjà dans la liste. Touche-en une autre.";
+      }
+      window.EOSLocalImageCapture.arm();
+    });
+    window.addEventListener("eos-local-image-capture-failed", function () {
+      if (imageSelectionMode) {
+        document.getElementById("localImageStatus").textContent = "Image non reconnue. Touche directement une image du scénario.";
+        window.EOSLocalImageCapture.arm();
+      }
+    });
+    renderSelectionQueue();
+
+    document.getElementById("replaceCurrentImage").addEventListener("click", function () {
+      try {
+        const host = iframe.contentWindow.__eosHost || window.__eosHost;
+        const queue = host && host.actionQueue;
+        if (queue) {
+          setNavigationPaused(true);
+          document.getElementById("localImageStatus").textContent = "Tease mis en pause. Touche l’image à remplacer.";
+        } else {
+          document.getElementById("localImageStatus").textContent = "Moteur EOS introuvable (host=" + !!host + ", queue=" + !!queue + ").";
+          return;
+        }
+      } catch (e) { document.getElementById("localImageStatus").textContent = "Impossible de mettre en pause : " + e.message; return; }
+      window.EOSLocalImageCapture.arm();
+    });
+    window.addEventListener("eos-local-image-capture-failed", function () {
+      document.getElementById("localImageStatus").textContent = "Locator introuvable — " + JSON.stringify(window.EOSImageCaptureDebug || {});
+    });
+    window.addEventListener("eos-local-image-selected", function (event) {
+      if (imageSelectionMode) return;
+      window.EOSCurrentImageLocator = event.detail.locator;
+      selectedImageLocator = event.detail.locator;
+      document.getElementById("localImageStatus").textContent = "Image du scénario sélectionnée. Appuie sur « Choisir la nouvelle photo ».";
+      document.getElementById("chooseReplacementImage").style.display = "inline-block";
+    });
+    document.getElementById("chooseReplacementImage").addEventListener("click", function () {
+      document.getElementById("currentImageFile").click();
+    });
+    document.getElementById("currentImageFile").addEventListener("change", async function (event) {
+      const file = event.target.files[0], status = document.getElementById("localImageStatus");
+      if (!file) return;
+      const locator = selectedImageLocator || window.EOSCurrentImageLocator;
+      if (!locator) { status.textContent = "Aucune image sélectionnée. Réessaie."; return; }
+      try {
+        await window.EOSLocalImages.save(locator, file);
+        const queue = loadSelectionQueue();
+        const queued = queue.find(item => item.locator === locator);
+        if (queued) { queued.done = true; saveSelectionQueue(queue); }
+        const nextPending = loadSelectionQueue().find(item => !item.done);
+        status.textContent = "✓ Image enregistrée localement." + (nextPending ? " Tu peux passer à la suivante." : "");
+        await refreshLocalImageList();
+        event.target.value = "";
+        selectedImageLocator = null;
+      } catch (e) { status.textContent = "Erreur de stockage : " + e.message; }
+    });
+    document.getElementById("exportLocalImages").addEventListener("click", async function () {
+      const status = document.getElementById("localImageStatus");
+      try {
+        const blob = await window.EOSLocalImages.exportBackup();
+        const url = URL.createObjectURL(blob), a = document.createElement("a");
+        a.href = url; a.download = "EdgingCenter-Images.zip"; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+        status.textContent = "Sauvegarde ZIP créée.";
+      } catch (e) { status.textContent = "Erreur export : " + e.message; }
+    });
+    document.getElementById("importLocalImages").addEventListener("change", async function (event) {
+      const file = event.target.files[0], status = document.getElementById("localImageStatus");
+      if (!file) return;
+      try {
+        const n = await window.EOSLocalImages.importBackup(file);
+        status.textContent = n + " image(s) restaurée(s). Recharge le scénario.";
+        await refreshLocalImageList();
+      } catch (e) { status.textContent = "Erreur import : " + e.message; }
+      event.target.value = "";
+    });
+    window.addEventListener("load", async function () {
+      try { await refreshLocalImageList(); }
+      catch (e) { document.getElementById("localImageStatus").textContent = "Stockage local indisponible : " + e.message; }
+      // Safari may restore the previous scroll offset after the editor panels change height.
+      requestAnimationFrame(() => window.scrollTo(0, 0));
+      setTimeout(() => window.scrollTo(0, 0), 150);
+    });
+    document.getElementById("overlay").style.display = "flex";
+    function getUploadedJson() {
+      return new Promise((resolve) => {
+        const fileInput = document.getElementById('fileInput');
+        fileInput.addEventListener('change', async function (event) {
+          const file = event.target.files[0];
+          if (file) {
+            try {
+              let json = JSON.parse(await file.text());
+              document.getElementById("overlay").style.display = "none";
+              resolve(json);
+            } catch { alert("Invalid File. Try again"); }
+          }
+        }, { once: true });
+      });
+    }
+  </script>
+</body>
+</html>
